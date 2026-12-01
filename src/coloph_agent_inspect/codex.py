@@ -54,7 +54,7 @@ def recorded_events(directory: Path, record: CodexRecord) -> list[Event]:
     for line, source in enumerate(read_events(directory), start=1):
         observed = source.get("observed_at")
         timestamp = datetime.fromisoformat(observed) if isinstance(observed, str) else record.started_at
-        event = codex_event(source, timestamp, metadata={
+        event = codex_event(source, timestamp, working_start=max(0, (timestamp - record.started_at).total_seconds()), metadata={
             "source_file": "codex.jsonl", "source_line": line,
             "timestamp_source": "observed by recorder" if observed else "run start; per-event wall clock unavailable",
         })

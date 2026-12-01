@@ -8,11 +8,25 @@ from coloph_agent_runtime.codex import CodexInvocationError
 from inspect_ai.log import read_eval_log
 from inspect_ai.scorer import Score
 
-from coloph_agent_inspect.codex import export_codex, session_messages
+from coloph_agent_inspect.codex import export_codex, recorded_events, session_messages
 from coloph_agent_inspect.recording import CodexRecord, read_events, record_codex
 
 
 class RecordingTest(unittest.TestCase):
+    def test_recorded_timestamps_place_events_on_the_timeline(self):
+        import json
+        from datetime import datetime, timezone
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = {"type": "item.completed", "observed_at": "2026-01-01T00:00:05+00:00",
+                     "item": {"type": "agent_message", "id": "1", "text": "hello"}}
+            (root / "codex.jsonl").write_text(json.dumps(event) + "\n")
+            record = Mock(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc), error=None)
+            actual, = recorded_events(root, record)
+            self.assertEqual(actual.working_start, 5)
+            self.assertEqual(actual.metadata["timestamp_source"], "observed by recorder")
+
     def test_capture_original_session_file(self):
         def invoke(prompt, *, cwd, options, on_event):
             on_event({"type": "thread.started", "thread_id": "session"})

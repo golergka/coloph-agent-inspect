@@ -124,6 +124,7 @@ def record_codex(
                 copytree(session_directory, directory / artifacts["sessions"], dirs_exist_ok=True)
             if session_capture is not None:
                 try:
+                    seen_session = seen_session or (result.session_id if result is not None else None)
                     if not seen_session:
                         raise RuntimeError("Codex did not report a session ID")
                     session_capture(seen_session, directory / "session.jsonl")

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from os.path import relpath
 from pathlib import Path
 from tempfile import mkdtemp
@@ -12,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from inspect_ai.event import Event, InfoEvent
 from inspect_ai.log import EvalError
-from inspect_ai.model import ModelOutput, ModelUsage
+from inspect_ai.model import ChatMessageAssistant, ChatMessageSystem, ChatMessageUser, ModelOutput, ModelUsage
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import JsonValue
 
@@ -50,15 +52,41 @@ def recorded_metadata(record: CodexRecord) -> dict[str, JsonValue]:
 def recorded_events(directory: Path, record: CodexRecord) -> list[Event]:
     events: list[Event] = []
     for line, source in enumerate(read_events(directory), start=1):
-        event = codex_event(source, record.started_at, metadata={
+        observed = source.get("observed_at")
+        timestamp = datetime.fromisoformat(observed) if isinstance(observed, str) else record.started_at
+        event = codex_event(source, timestamp, metadata={
             "source_file": "codex.jsonl", "source_line": line,
-            "timestamp_source": "run start; per-event wall clock unavailable",
+            "timestamp_source": "observed by recorder" if observed else "run start; per-event wall clock unavailable",
         })
         if event is not None:
             events.append(event)
     if record.error is not None:
         events.append(InfoEvent(source="Coloph", timestamp=record.completed_at, data=record.error.message))
     return events
+
+
+def session_messages(directory: Path, record: CodexRecord) -> list:
+    """Read the actual conversation messages from a captured Codex session."""
+    session = record.artifacts.get("session")
+    if not session:
+        return []
+    messages = []
+    for line in (directory / session).read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        item = entry.get("payload", {})
+        if entry.get("type") != "response_item" or item.get("type") != "message":
+            continue
+        parts = [part["text"] for part in item.get("content", []) if isinstance(part.get("text"), str)]
+        if not parts:
+            continue
+        content = "\n\n".join(parts)
+        if item.get("role") in ("developer", "system"):
+            messages.append(ChatMessageSystem(content=content))
+        elif item.get("role") == "user":
+            messages.append(ChatMessageUser(content=content))
+        elif item.get("role") == "assistant":
+            messages.append(ChatMessageAssistant(content=content, model=record.model))
+    return messages
 
 
 def export_codex(
@@ -91,6 +119,7 @@ def codex_solver(
     records: Path,
     options: CodexRunOptions | None = None,
     client: CodexClient | RemoteCodexClient | None = None,
+    session_capture: Callable[[str, Path], None] | None = None,
 ) -> Solver:
     """Run Coloph inside an Inspect task, leaving scoring to that task."""
     from coloph_agent_runtime import CodexClient, CodexRunOptions
@@ -109,7 +138,7 @@ def codex_solver(
             cancel = CancelEvent()
             attempt = asyncio.create_task(asyncio.to_thread(
                 record_codex, runtime, prompt, cwd=workspace, directory=directory,
-                options=run_options, cancel=cancel,
+                options=run_options, cancel=cancel, session_capture=session_capture,
             ))
             try:
                 await asyncio.shield(attempt)
@@ -133,7 +162,12 @@ def codex_solver(
                 state.metadata["session_id"] = record.session_id
                 if state.output.usage is not None:
                     record_sample_usage(state.output.model, state.output.usage)
+                actual_messages = session_messages(directory, record)
+                if actual_messages:
+                    state.messages = actual_messages
                 for event in recorded_events(directory, record):
+                    if not actual_messages and isinstance(event, InfoEvent) and event.source == "Codex message" and isinstance(event.data, str):
+                        state.messages.append(ChatMessageAssistant(content=event.data, model=record.model))
                     record_event(event)
         return state
 

@@ -46,6 +46,7 @@ class SolverTest(TestCase):
             score, = sample.scores.values()
             self.assertEqual(score.value, "C")
             self.assertEqual(sample.metadata["session_id"], "session")
+            self.assertEqual([message.role for message in sample.messages], ["user", "assistant"])
             usage, = log.stats.model_usage.values()
             self.assertEqual((usage.input_tokens, usage.input_tokens_cache_read, usage.output_tokens), (8, 4, 2))
             path, = records.iterdir()

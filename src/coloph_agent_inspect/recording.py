@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime, timezone
 from shutil import copytree
 from threading import Event
@@ -68,6 +68,7 @@ def record_codex(
     session_id: str | None = None,
     resume: bool = True,
     session_directory: Path | None = None,
+    session_capture: Callable[[str, Path], None] | None = None,
     cancel: Event | None = None,
 ) -> CodexRecord:
     """Run Codex and preserve artifacts, including when the invocation fails.
@@ -114,12 +115,23 @@ def record_codex(
         finally:
             ended = datetime.now(timezone.utc)
             elapsed = monotonic() - clock
+            capture_error: Exception | None = None
             if stderr:
                 artifacts["stderr"] = "codex.stderr.txt"
                 (directory / artifacts["stderr"]).write_text(stderr, encoding="utf-8")
             if session_directory is not None and session_directory.is_dir():
                 artifacts["sessions"] = "sessions"
                 copytree(session_directory, directory / artifacts["sessions"], dirs_exist_ok=True)
+            if session_capture is not None:
+                try:
+                    if not seen_session:
+                        raise RuntimeError("Codex did not report a session ID")
+                    session_capture(seen_session, directory / "session.jsonl")
+                    artifacts["session"] = "session.jsonl"
+                except Exception as error:
+                    capture_error = error
+                    artifacts["session_error"] = "session-error.txt"
+                    (directory / artifacts["session_error"]).write_text(str(error), encoding="utf-8")
             record = CodexRecord(
                 prompt=prompt, model=(result.model if result is not None else None) or options.model,
                 effort=options.effort, sandbox=options.sandbox, timeout_seconds=options.timeout_seconds,
@@ -141,4 +153,6 @@ def record_codex(
                         "model", "effort", "session_id", "input_tokens", "cached_input_tokens", "output_tokens",
                     }), indent=2) + "\n", encoding="utf-8",
                 )
+            if capture_error is not None and failure is None:
+                raise RuntimeError("Could not capture the Codex session file") from capture_error
     return record

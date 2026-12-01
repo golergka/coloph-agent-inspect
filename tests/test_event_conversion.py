@@ -10,6 +10,18 @@ from coloph_agent_inspect.responses import completed_response, response_event
 
 
 class EventConversionTests(unittest.TestCase):
+    def test_reasoning_summary_is_visible(self) -> None:
+        event = codex_event({'type': 'item.completed', 'item': {
+            'type': 'reasoning', 'summary': ['Observed reasoning summary'],
+        }}, datetime.now(timezone.utc))
+        self.assertIsInstance(event, InfoEvent)
+        assert isinstance(event, InfoEvent)
+        self.assertEqual(event.data, 'Observed reasoning summary')
+        hidden = codex_event({'type': 'item.completed', 'item': {'type': 'reasoning', 'summary': []}},
+                             datetime.now(timezone.utc))
+        assert isinstance(hidden, InfoEvent)
+        self.assertEqual(hidden.data, 'Codex did not expose the reasoning text.')
+
     def test_responses_event_retains_reported_usage_and_wire_payload(self) -> None:
         request: dict[str, JsonValue] = {'model': 'test-model', 'input': 'Task'}
         response: dict[str, JsonValue] = {

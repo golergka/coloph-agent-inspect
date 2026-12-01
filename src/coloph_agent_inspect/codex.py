@@ -12,7 +12,7 @@ from tempfile import mkdtemp
 from threading import Event as CancelEvent
 from typing import TYPE_CHECKING
 
-from inspect_ai.event import Event, InfoEvent
+from inspect_ai.event import Event, InfoEvent, ToolEvent
 from inspect_ai.log import EvalError
 from inspect_ai.model import ChatMessageAssistant, ChatMessageSystem, ChatMessageUser, ModelOutput, ModelUsage
 from inspect_ai.solver import Generate, Solver, TaskState, solver
@@ -60,9 +60,46 @@ def recorded_events(directory: Path, record: CodexRecord) -> list[Event]:
         })
         if event is not None:
             events.append(event)
+    source_tools = session_tools(directory, record)
+    normalized_tools = [event for event in events if isinstance(event, ToolEvent)]
+    if source_tools:
+        if len(source_tools) == len(normalized_tools):
+            events = [event for event in events if not isinstance(event, ToolEvent)]
+        events.extend(source_tools)
+        events.sort(key=lambda event: event.timestamp)
     if record.error is not None:
         events.append(InfoEvent(source="Coloph", timestamp=record.completed_at, data=record.error.message))
     return events
+
+
+def session_tools(directory: Path, record: CodexRecord) -> list[ToolEvent]:
+    """Recover tool calls and responses from the original session, by call ID."""
+    session = record.artifacts.get("session")
+    if not session:
+        return []
+    calls: dict[str, ToolEvent] = {}
+    for line in (directory / session).read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        item = entry.get("payload", {})
+        if entry.get("type") != "response_item":
+            continue
+        kind, call_id = item.get("type"), item.get("call_id")
+        if not isinstance(call_id, str):
+            continue
+        if kind in ("custom_tool_call", "function_call"):
+            timestamp = datetime.fromisoformat(entry["timestamp"])
+            arguments = item.get("input", item.get("arguments", ""))
+            calls[call_id] = ToolEvent(id=call_id, function=item.get("name", "tool"),
+                arguments={"input": arguments}, timestamp=timestamp,
+                working_start=max(0, (timestamp - record.started_at).total_seconds()),
+                metadata={"source_file": session, "source": "original Codex session"})
+        elif kind in ("custom_tool_call_output", "function_call_output") and call_id in calls:
+            output = item.get("output", "")
+            if isinstance(output, list) and all(isinstance(part, dict) and isinstance(part.get("text"), str) for part in output):
+                calls[call_id].result = "\n".join(part["text"] for part in output)
+            else:
+                calls[call_id].result = output if isinstance(output, str) else json.dumps(output)
+    return list(calls.values())
 
 
 def session_messages(directory: Path, record: CodexRecord) -> list:

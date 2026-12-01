@@ -22,10 +22,29 @@ class RecordingTest(unittest.TestCase):
             event = {"type": "item.completed", "observed_at": "2026-01-01T00:00:05+00:00",
                      "item": {"type": "agent_message", "id": "1", "text": "hello"}}
             (root / "codex.jsonl").write_text(json.dumps(event) + "\n")
-            record = Mock(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc), error=None)
+            record = Mock(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc), error=None, artifacts={})
             actual, = recorded_events(root, record)
             self.assertEqual(actual.working_start, 5)
             self.assertEqual(actual.metadata["timestamp_source"], "observed by recorder")
+
+    def test_original_tool_call_and_output_are_matched_by_id(self):
+        import json
+        from datetime import datetime, timezone
+        from coloph_agent_inspect.codex import session_tools
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            entries = [
+                {"timestamp": "2026-01-01T00:00:05Z", "type": "response_item", "payload":
+                    {"type": "custom_tool_call", "call_id": "a", "name": "exec", "input": "command"}},
+                {"timestamp": "2026-01-01T00:00:06Z", "type": "response_item", "payload":
+                    {"type": "custom_tool_call_output", "call_id": "a", "output": [{"type": "text", "text": "done"}]}},
+            ]
+            (root / "session.jsonl").write_text("\n".join(map(json.dumps, entries)))
+            record = Mock(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc), artifacts={"session": "session.jsonl"})
+            event, = session_tools(root, record)
+            self.assertEqual((event.id, event.arguments, event.result, event.working_start),
+                             ("a", {"input": "command"}, "done", 5))
 
     def test_capture_original_session_file(self):
         def invoke(prompt, *, cwd, options, on_event):

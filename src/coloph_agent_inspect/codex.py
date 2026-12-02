@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from os.path import relpath
 from pathlib import Path
 from tempfile import mkdtemp
 from threading import Event as CancelEvent
 from typing import TYPE_CHECKING
 
-from inspect_ai.event import Event, InfoEvent
+from inspect_ai.event import Event, InfoEvent, ToolEvent
 from inspect_ai.log import EvalError
-from inspect_ai.model import ModelOutput, ModelUsage
+from inspect_ai.model import ChatMessageAssistant, ChatMessageSystem, ChatMessageUser, ModelOutput, ModelUsage
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import JsonValue
 
+from .codex_runner import CodexRunner
 from .export import export_trial
 from .native import codex_event
 from .recording import CodexRecord, read_events, record_codex
@@ -23,8 +26,7 @@ from .tool_events import record_event
 from .usage import record_sample_usage
 
 if TYPE_CHECKING:
-    from coloph_agent_runtime import CodexClient, CodexRunOptions
-    from coloph_agent_runtime._remote_codex import RemoteCodexClient
+    from coloph_agent_runtime import CodexRunOptions
     from inspect_ai.scorer import Score
 
 
@@ -50,15 +52,78 @@ def recorded_metadata(record: CodexRecord) -> dict[str, JsonValue]:
 def recorded_events(directory: Path, record: CodexRecord) -> list[Event]:
     events: list[Event] = []
     for line, source in enumerate(read_events(directory), start=1):
-        event = codex_event(source, record.started_at, metadata={
+        observed = source.get("observed_at")
+        timestamp = datetime.fromisoformat(observed) if isinstance(observed, str) else record.started_at
+        event = codex_event(source, timestamp, working_start=max(0, (timestamp - record.started_at).total_seconds()), metadata={
             "source_file": "codex.jsonl", "source_line": line,
-            "timestamp_source": "run start; per-event wall clock unavailable",
+            "timestamp_source": "observed by recorder" if observed else "run start; per-event wall clock unavailable",
         })
         if event is not None:
             events.append(event)
+    source_tools = session_tools(directory, record)
+    normalized_tools = [event for event in events if isinstance(event, ToolEvent)]
+    if source_tools:
+        if len(source_tools) == len(normalized_tools):
+            events = [event for event in events if not isinstance(event, ToolEvent)]
+        events.extend(source_tools)
+        events.sort(key=lambda event: event.timestamp)
     if record.error is not None:
         events.append(InfoEvent(source="Coloph", timestamp=record.completed_at, data=record.error.message))
     return events
+
+
+def session_tools(directory: Path, record: CodexRecord) -> list[ToolEvent]:
+    """Recover tool calls and responses from the original session, by call ID."""
+    session = record.artifacts.get("session")
+    if not session:
+        return []
+    calls: dict[str, ToolEvent] = {}
+    for line in (directory / session).read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        item = entry.get("payload", {})
+        if entry.get("type") != "response_item":
+            continue
+        kind, call_id = item.get("type"), item.get("call_id")
+        if not isinstance(call_id, str):
+            continue
+        if kind in ("custom_tool_call", "function_call"):
+            timestamp = datetime.fromisoformat(entry["timestamp"])
+            arguments = item.get("input", item.get("arguments", ""))
+            calls[call_id] = ToolEvent(id=call_id, function=item.get("name", "tool"),
+                arguments={"input": arguments}, timestamp=timestamp,
+                working_start=max(0, (timestamp - record.started_at).total_seconds()),
+                metadata={"source_file": session, "source": "original Codex session"})
+        elif kind in ("custom_tool_call_output", "function_call_output") and call_id in calls:
+            output = item.get("output", "")
+            if isinstance(output, list) and all(isinstance(part, dict) and isinstance(part.get("text"), str) for part in output):
+                calls[call_id].result = "\n".join(part["text"] for part in output)
+            else:
+                calls[call_id].result = output if isinstance(output, str) else json.dumps(output)
+    return list(calls.values())
+
+
+def session_messages(directory: Path, record: CodexRecord) -> list:
+    """Read the actual conversation messages from a captured Codex session."""
+    session = record.artifacts.get("session")
+    if not session:
+        return []
+    messages = []
+    for line in (directory / session).read_text(encoding="utf-8").splitlines():
+        entry = json.loads(line)
+        item = entry.get("payload", {})
+        if entry.get("type") != "response_item" or item.get("type") != "message":
+            continue
+        parts = [part["text"] for part in item.get("content", []) if isinstance(part.get("text"), str)]
+        if not parts:
+            continue
+        content = "\n\n".join(parts)
+        if item.get("role") in ("developer", "system"):
+            messages.append(ChatMessageSystem(content=content))
+        elif item.get("role") == "user":
+            messages.append(ChatMessageUser(content=content))
+        elif item.get("role") == "assistant":
+            messages.append(ChatMessageAssistant(content=content, model=record.model))
+    return messages
 
 
 def export_codex(
@@ -90,7 +155,8 @@ def codex_solver(
     cwd: Path | Callable[[TaskState], Path],
     records: Path,
     options: CodexRunOptions | None = None,
-    client: CodexClient | RemoteCodexClient | None = None,
+    client: CodexRunner | None = None,
+    session_capture: Callable[[str, Path], None] | None = None,
 ) -> Solver:
     """Run Coloph inside an Inspect task, leaving scoring to that task."""
     from coloph_agent_runtime import CodexClient, CodexRunOptions
@@ -109,7 +175,7 @@ def codex_solver(
             cancel = CancelEvent()
             attempt = asyncio.create_task(asyncio.to_thread(
                 record_codex, runtime, prompt, cwd=workspace, directory=directory,
-                options=run_options, cancel=cancel,
+                options=run_options, cancel=cancel, session_capture=session_capture,
             ))
             try:
                 await asyncio.shield(attempt)
@@ -133,7 +199,12 @@ def codex_solver(
                 state.metadata["session_id"] = record.session_id
                 if state.output.usage is not None:
                     record_sample_usage(state.output.model, state.output.usage)
+                actual_messages = session_messages(directory, record)
+                if actual_messages:
+                    state.messages = actual_messages
                 for event in recorded_events(directory, record):
+                    if not actual_messages and isinstance(event, InfoEvent) and event.source == "Codex message" and isinstance(event.data, str):
+                        state.messages.append(ChatMessageAssistant(content=event.data, model=record.model))
                     record_event(event)
         return state
 

@@ -112,6 +112,14 @@ def codex_event(
                 source="Codex message", timestamp=timestamp, working_start=working_start, data=message,
                 metadata=dict(metadata or {}),
             )
+    if kind == "item.completed" and isinstance(item, dict) and item.get("type") == "reasoning":
+        summary = item.get("summary")
+        content = item.get("content")
+        parts = [part for section in (summary, content) if isinstance(section, list)
+                 for part in section if isinstance(part, str) and part]
+        return InfoEvent(source="Codex reasoning", timestamp=timestamp, working_start=working_start,
+                         data="\n".join(parts) if parts else "Codex did not expose the reasoning text.",
+                         metadata=dict(metadata or {}))
     if kind in ("error", "turn.failed"):
         error = event.get("error", event.get("message"))
         if error is not None:
@@ -119,4 +127,10 @@ def codex_event(
                 source="Codex error", timestamp=timestamp, working_start=working_start, data=error,
                 metadata=dict(metadata or {}),
             )
-    return codex_tool_event(event, timestamp, working_start=working_start, metadata=metadata)
+    tool = codex_tool_event(event, timestamp, working_start=working_start, metadata=metadata)
+    if tool is not None:
+        return tool
+    if kind == "item.completed" and isinstance(item, dict) and item.get("type") not in ("userMessage", "reasoning"):
+        return InfoEvent(source=f"Codex {item.get('type', 'item')}", timestamp=timestamp,
+                         working_start=working_start, data=item, metadata=dict(metadata or {}))
+    return None

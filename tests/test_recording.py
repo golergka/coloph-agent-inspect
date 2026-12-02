@@ -8,11 +8,96 @@ from coloph_agent_runtime.codex import CodexInvocationError
 from inspect_ai.log import read_eval_log
 from inspect_ai.scorer import Score
 
-from coloph_agent_inspect.codex import export_codex
+from coloph_agent_inspect.codex import export_codex, recorded_events, session_messages
 from coloph_agent_inspect.recording import CodexRecord, read_events, record_codex
 
 
 class RecordingTest(unittest.TestCase):
+    def test_recorded_timestamps_place_events_on_the_timeline(self):
+        import json
+        from datetime import datetime, timezone
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            event = {"type": "item.completed", "observed_at": "2026-01-01T00:00:05+00:00",
+                     "item": {"type": "agent_message", "id": "1", "text": "hello"}}
+            (root / "codex.jsonl").write_text(json.dumps(event) + "\n")
+            record = Mock(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc), error=None, artifacts={})
+            actual, = recorded_events(root, record)
+            self.assertEqual(actual.working_start, 5)
+            self.assertEqual(actual.metadata["timestamp_source"], "observed by recorder")
+
+    def test_original_tool_call_and_output_are_matched_by_id(self):
+        import json
+        from datetime import datetime, timezone
+        from coloph_agent_inspect.codex import session_tools
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            entries = [
+                {"timestamp": "2026-01-01T00:00:05Z", "type": "response_item", "payload":
+                    {"type": "custom_tool_call", "call_id": "a", "name": "exec", "input": "command"}},
+                {"timestamp": "2026-01-01T00:00:06Z", "type": "response_item", "payload":
+                    {"type": "custom_tool_call_output", "call_id": "a", "output": [{"type": "text", "text": "done"}]}},
+            ]
+            (root / "session.jsonl").write_text("\n".join(map(json.dumps, entries)))
+            record = Mock(started_at=datetime(2026, 1, 1, tzinfo=timezone.utc), artifacts={"session": "session.jsonl"})
+            event, = session_tools(root, record)
+            self.assertEqual((event.id, event.arguments, event.result, event.working_start),
+                             ("a", {"input": "command"}, "done", 5))
+
+    def test_capture_original_session_file(self):
+        def invoke(prompt, *, cwd, options, on_event):
+            on_event({"type": "thread.started", "thread_id": "session"})
+            return CodexResult(session_id="session", model="model", response_text="answer")
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = Mock(spec=CodexClient)
+            client.run.side_effect = invoke
+            def capture(session_id, destination):
+                self.assertEqual(session_id, "session")
+                destination.write_bytes(b'{"original":true}\n')
+            record = record_codex(client, "question", cwd=root, directory=root / "record",
+                                  options=CodexRunOptions(), session_capture=capture)
+            self.assertEqual((root / "record" / record.artifacts["session"]).read_bytes(), b'{"original":true}\n')
+
+    def test_session_messages_use_the_original_conversation(self):
+        import json
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            entries = [
+                {"type": "response_item", "payload": {"type": "message", "role": role,
+                    "content": [{"type": "input_text", "text": text}]}}
+                for role, text in [("developer", "instructions"), ("user", "question"), ("assistant", "answer")]
+            ]
+            (root / "session.jsonl").write_text("\n".join(map(json.dumps, entries)))
+            record = Mock(model="model", artifacts={"session": "session.jsonl"})
+            messages = session_messages(root, record)
+            self.assertEqual([(message.role, message.text) for message in messages],
+                             [("system", "instructions"), ("user", "question"), ("assistant", "answer")])
+
+    def test_capture_failure_preserves_record_and_events(self):
+        def invoke(prompt, *, cwd, options, on_event):
+            on_event({"type": "thread.started", "thread_id": "session"})
+            return CodexResult(session_id="session", model="model", response_text="answer")
+
+        def fail_capture(session_id, destination):
+            raise OSError("session unavailable")
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            client = Mock(spec=CodexClient)
+            client.run.side_effect = invoke
+            with self.assertRaisesRegex(RuntimeError, "Could not capture"):
+                record_codex(client, "question", cwd=root, directory=root / "record",
+                             options=CodexRunOptions(), session_capture=fail_capture)
+            record = CodexRecord.read(root / "record")
+            self.assertEqual(record.output, "answer")
+            self.assertEqual((root / "record" / record.artifacts["session_error"]).read_text(), "session unavailable")
+            self.assertEqual(len(list(read_events(root / "record"))), 1)
+
     def test_record_and_reexport_preserve_partial_and_zero_scores(self):
         def invoke(prompt, *, cwd, options, on_event):
             on_event({"type": "thread.started", "thread_id": "session"})

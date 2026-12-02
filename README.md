@@ -15,8 +15,8 @@ second wheel.
 
 ```sh
 uv pip install \
-  https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.0/coloph_agent_runtime-0.3.0-py3-none-any.whl \
-  https://github.com/golergka/coloph-agent-inspect/releases/download/v0.1.1/coloph_agent_inspect-0.1.1-py3-none-any.whl
+  https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.1/coloph_agent_runtime-0.3.1-py3-none-any.whl \
+  https://github.com/golergka/coloph-agent-inspect/releases/download/v0.1.5/coloph_agent_inspect-0.1.5-py3-none-any.whl
 ```
 
 ## Inspect runs the benchmark
@@ -40,6 +40,7 @@ task = Task(
 
 The default client runs Codex locally. To use a container that Coloph
 already created, pass the container's Codex client with `client=`.
+Custom clients can implement the public `coloph_agent_inspect.CodexRunner` protocol.
 
 ## Another tool runs the benchmark
 
@@ -67,6 +68,12 @@ The scores file maps metric names to values, for example `{"passed": 1}`.
 Omit that file to inspect an ungraded run. Use a separate directory for each
 agent invocation. Pass `session_directory` to preserve the files from an
 isolated session directory.
+
+For a remote session, pass `session_capture` a callback that copies the original
+session file to the supplied destination. The recorded event stream includes
+observed timestamps when the client provides them. Inspect shows reasoning text
+only when Codex exposes it; encrypted reasoning cannot be displayed as text.
+Session files can contain sensitive data. Store them with appropriate access.
 
 The logs contain benchmark prompts and agent output. Store them with the same
 access controls as the source data. Full model requests and responses require a

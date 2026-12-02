@@ -18,6 +18,7 @@ from inspect_ai.model import ChatMessageAssistant, ChatMessageSystem, ChatMessag
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import JsonValue
 
+from .codex_runner import CodexRunner
 from .export import export_trial
 from .native import codex_event
 from .recording import CodexRecord, read_events, record_codex
@@ -25,8 +26,7 @@ from .tool_events import record_event
 from .usage import record_sample_usage
 
 if TYPE_CHECKING:
-    from coloph_agent_runtime import CodexClient, CodexRunOptions
-    from coloph_agent_runtime._remote_codex import RemoteCodexClient
+    from coloph_agent_runtime import CodexRunOptions
     from inspect_ai.scorer import Score
 
 
@@ -155,7 +155,7 @@ def codex_solver(
     cwd: Path | Callable[[TaskState], Path],
     records: Path,
     options: CodexRunOptions | None = None,
-    client: CodexClient | RemoteCodexClient | None = None,
+    client: CodexRunner | None = None,
     session_capture: Callable[[str, Path], None] | None = None,
 ) -> Solver:
     """Run Coloph inside an Inspect task, leaving scoring to that task."""

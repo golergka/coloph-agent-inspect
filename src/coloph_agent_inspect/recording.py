@@ -12,11 +12,12 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, JsonValue, TypeAdapter
 
+from .codex_runner import CodexRunner
+
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from coloph_agent_runtime import CodexClient, CodexResult, CodexRunOptions
-    from coloph_agent_runtime._remote_codex import RemoteCodexClient
+    from coloph_agent_runtime import CodexResult, CodexRunOptions
 
 
 _JSON = TypeAdapter(JsonValue)
@@ -59,7 +60,7 @@ def read_events(directory: Path) -> Iterator[dict[str, JsonValue]]:
 
 
 def record_codex(
-    client: CodexClient | RemoteCodexClient,
+    client: CodexRunner,
     prompt: str,
     *,
     cwd: Path,

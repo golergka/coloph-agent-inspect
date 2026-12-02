@@ -40,6 +40,7 @@ task = Task(
 
 The default client runs Codex locally. To use a container that Coloph
 already created, pass the container's Codex client with `client=`.
+Custom clients can implement the public `coloph_agent_inspect.CodexRunner` protocol.
 
 ## Another tool runs the benchmark
 

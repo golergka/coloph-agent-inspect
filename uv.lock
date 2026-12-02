@@ -492,7 +492,7 @@ codex = [
 
 [package.metadata]
 requires-dist = [
-    { name = "coloph-agent-runtime", marker = "extra == 'codex'", url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.0/coloph_agent_runtime-0.3.0-py3-none-any.whl" },
+    { name = "coloph-agent-runtime", marker = "extra == 'codex'", url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.1/coloph_agent_runtime-0.3.1-py3-none-any.whl" },
     { name = "inspect-ai", specifier = ">=0.3.270,<0.4" },
     { name = "pydantic", specifier = ">=2.12,<3" },
 ]
@@ -500,10 +500,10 @@ provides-extras = ["codex"]
 
 [[package]]
 name = "coloph-agent-runtime"
-version = "0.3.0"
-source = { url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.0/coloph_agent_runtime-0.3.0-py3-none-any.whl" }
+version = "0.3.1"
+source = { url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.1/coloph_agent_runtime-0.3.1-py3-none-any.whl" }
 wheels = [
-    { url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.0/coloph_agent_runtime-0.3.0-py3-none-any.whl", hash = "sha256:b1dd472b6187f3888527b202b909f0d00f52edb8480d9986eb70164ea5b45654" },
+    { url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.1/coloph_agent_runtime-0.3.1-py3-none-any.whl", hash = "sha256:70775f873e211ec6a6bdb5bcc62aad42f0b242c3506c03d86fd483b1f59dcb26" },
 ]
 
 [package.metadata]

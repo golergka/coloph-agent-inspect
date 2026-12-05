@@ -11,7 +11,7 @@ from inspect_ai.log import (
     EvalConfig, EvalDataset, EvalError, EvalLog, EvalMetric, EvalResults, EvalSample,
     EvalScore, EvalSpec, EvalStats, write_eval_log,
 )
-from inspect_ai.model import ModelOutput, ModelUsage
+from inspect_ai.model import ChatMessage, ModelOutput, ModelUsage
 from inspect_ai.scorer import Score
 from pydantic import JsonValue
 
@@ -61,6 +61,7 @@ def export_trial(
     prompt: str,
     output: ModelOutput,
     events: Sequence[Event] = (),
+    messages: Sequence[ChatMessage] = (),
     scores: Mapping[str, Score] | None = None,
     error: EvalError | None = None,
     usage: Mapping[str, ModelUsage] | None = None,
@@ -76,6 +77,7 @@ def export_trial(
     )
     sample = EvalSample(
         id=trial_id, epoch=1, input=prompt, target="", output=output, events=list(events),
+        messages=list(messages),
         scores=dict(scores) if scores is not None and error is None else None, error=error,
         model_usage=model_usage, metadata=dict(metadata or {}),
         started_at=started, completed_at=completed,

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from os.path import relpath
 from pathlib import Path
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 from inspect_ai.event import Event, InfoEvent, ToolEvent
 from inspect_ai.log import EvalError
-from inspect_ai.model import ChatMessageAssistant, ChatMessageSystem, ChatMessageUser, ModelOutput, ModelUsage
+from inspect_ai.model import ChatMessage, ChatMessageAssistant, ChatMessageSystem, ChatMessageUser, ModelOutput, ModelUsage
 from inspect_ai.solver import Generate, Solver, TaskState, solver
 from pydantic import JsonValue
 
@@ -102,7 +102,7 @@ def session_tools(directory: Path, record: CodexRecord) -> list[ToolEvent]:
     return list(calls.values())
 
 
-def session_messages(directory: Path, record: CodexRecord) -> list:
+def session_messages(directory: Path, record: CodexRecord) -> list[ChatMessage]:
     """Read the actual conversation messages from a captured Codex session."""
     session = record.artifacts.get("session")
     if not session:
@@ -126,6 +126,25 @@ def session_messages(directory: Path, record: CodexRecord) -> list:
     return messages
 
 
+def recorded_messages(
+    directory: Path, record: CodexRecord, events: Sequence[Event],
+    input_messages: Sequence[ChatMessage],
+) -> list[ChatMessage]:
+    """Use the original session when available, or replay recorded assistant messages."""
+    if messages := session_messages(directory, record):
+        return messages
+    responses = [
+        event.data for event in events
+        if isinstance(event, InfoEvent) and event.source == "Codex message" and isinstance(event.data, str)
+    ]
+    if not responses and record.output:
+        responses.append(record.output)
+    return [
+        *input_messages,
+        *(ChatMessageAssistant(content=text, model=record.model) for text in responses),
+    ]
+
+
 def export_codex(
     directory: Path, destination: Path, *, task: str, trial_id: str,
     scores: dict[str, Score] | None = None,
@@ -141,9 +160,11 @@ def export_codex(
     metadata["record_directory"] = relpath(directory, destination.parent)
     if artifacts is not None:
         metadata["benchmark_artifacts"] = dict(artifacts)
+    events = recorded_events(directory, record)
+    messages = recorded_messages(directory, record, events, [ChatMessageUser(content=record.prompt)])
     return export_trial(
         destination, task=task, trial_id=trial_id, prompt=record.prompt,
-        output=recorded_output(record), events=recorded_events(directory, record),
+        output=recorded_output(record), events=events, messages=messages,
         scores=scores, error=error, metadata=metadata,
         started_at=record.started_at, completed_at=record.completed_at,
     )
@@ -199,12 +220,9 @@ def codex_solver(
                 state.metadata["session_id"] = record.session_id
                 if state.output.usage is not None:
                     record_sample_usage(state.output.model, state.output.usage)
-                actual_messages = session_messages(directory, record)
-                if actual_messages:
-                    state.messages = actual_messages
-                for event in recorded_events(directory, record):
-                    if not actual_messages and isinstance(event, InfoEvent) and event.source == "Codex message" and isinstance(event.data, str):
-                        state.messages.append(ChatMessageAssistant(content=event.data, model=record.model))
+                events = recorded_events(directory, record)
+                state.messages = recorded_messages(directory, record, events, state.messages)
+                for event in events:
                     record_event(event)
         return state
 

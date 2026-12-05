@@ -99,8 +99,15 @@ class RecordingTest(unittest.TestCase):
             self.assertEqual(len(list(read_events(root / "record"))), 1)
 
     def test_record_and_reexport_preserve_partial_and_zero_scores(self):
+        messages = [
+            {"type": "item.completed", "item": {"type": "agent_message", "text": text}}
+            for text in ("progress", "answer")
+        ]
+
         def invoke(prompt, *, cwd, options, on_event):
             on_event({"type": "thread.started", "thread_id": "session"})
+            for event in messages:
+                on_event(event)
             return CodexResult(
                 session_id="session", model="model", response_text="answer",
                 input_tokens=12, cache_read_tokens=3, output_tokens=2,
@@ -115,7 +122,7 @@ class RecordingTest(unittest.TestCase):
             self.assertEqual(record.session_id, "session")
             self.assertGreaterEqual(record.elapsed_seconds, 0.0)
             self.assertEqual(list(read_events(root / "record")),
-                             [{"type": "thread.started", "thread_id": "session"}])
+                             [{"type": "thread.started", "thread_id": "session"}, *messages])
             destination = root / "trial.eval"
             for scores in (None, {"reward": Score(value=0), "criteria": Score(value={"covered": 1})}):
                 export_codex(root / "record", destination, task="external", trial_id="trial", scores=scores)
@@ -123,6 +130,10 @@ class RecordingTest(unittest.TestCase):
                 sample, = log.samples
                 self.assertEqual(sample.scores, scores)
                 self.assertEqual(sample.output.completion, "answer")
+                self.assertEqual(
+                    [(message.role, message.text) for message in sample.messages],
+                    [("user", "question"), ("assistant", "progress"), ("assistant", "answer")],
+                )
                 self.assertEqual(log.stats.model_usage["model"].input_tokens_cache_read, 3)
 
     def test_failure_preserves_stderr_and_reports_inspect_error(self):

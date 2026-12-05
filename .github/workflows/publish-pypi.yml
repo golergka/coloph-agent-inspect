@@ -1,0 +1,60 @@
+name: Publish release to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of the tested GitHub release
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify the release and download tested distributions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v${RELEASE_VERSION}"
+          package="coloph_agent_inspect"
+          wheel="${package}-${RELEASE_VERSION}-py3-none-any.whl"
+          sdist="${package}-${RELEASE_VERSION}.tar.gz"
+          git merge-base --is-ancestor "$tag^{commit}" "$GITHUB_SHA"
+          gh release view "$tag" --json isDraft,isPrerelease | jq -e '(.isDraft or .isPrerelease) | not'
+          gh release download "$tag" --pattern "$wheel" --pattern "$sdist" --dir dist
+          assets="$(gh release view "$tag" --json assets)"
+          for name in "$wheel" "$sdist"; do
+            digest="$(jq -er --arg name "$name" '.assets[] | select(.name == $name) | .digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$assets")"
+            printf '%s  %s\n' "${digest#sha256:}" "dist/$name" | sha256sum --check
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/coloph-agent-inspect/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: distributions
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1

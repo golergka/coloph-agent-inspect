@@ -9,15 +9,13 @@ Your benchmark supplies the tasks and scores.
 
 ## Install
 
-Install the packages from GitHub Releases. The packages require Python 3.11
-or later. If you already installed Coloph Agent Runtime, install only the
-second wheel.
+Requires Python 3.11 or later.
 
 ```sh
-uv pip install \
-  https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.1/coloph_agent_runtime-0.3.1-py3-none-any.whl \
-  https://github.com/golergka/coloph-agent-inspect/releases/download/v0.1.5/coloph_agent_inspect-0.1.5-py3-none-any.whl
+uv add "coloph-agent-inspect[codex]"
 ```
+
+Add the `publish` extra to publish Inspect logs to Hugging Face.
 
 ## Inspect runs the benchmark
 
@@ -41,6 +39,14 @@ task = Task(
 The default client runs Codex locally. To use a container that Coloph
 already created, pass the container's Codex client with `client=`.
 Custom clients can implement the public `coloph_agent_inspect.CodexRunner` protocol.
+
+Set `CODEX_MODEL` to the model name. Run your task with the native Inspect CLI.
+
+```sh
+inspect eval benchmark.py --model "codex/$CODEX_MODEL"
+```
+
+The `codex/` provider supplies the model name in Inspect. The solver sends the task to Codex.
 
 ## Another tool runs the benchmark
 
@@ -79,3 +85,54 @@ The logs contain benchmark prompts and agent output. Store them with the same
 access controls as the source data. Full model requests and responses require a
 capture that supplies them. The Codex event stream supplies agent messages and
 recorded tool events.
+
+## Publish logs to a Hugging Face Space
+
+Install the publication extra.
+
+```sh
+uv add 'coloph-agent-inspect[publish]'
+```
+
+Pass the completed log and the ID of a public Static HTML Space. The function returns the run URL.
+It updates the Space index to include the published run.
+
+```python
+from pathlib import Path
+
+from huggingface_hub import HfApi
+
+from coloph_agent_inspect.publishing import publish_static_space
+
+url = publish_static_space(Path("logs/trial-1.eval"), HfApi(), "my-team/my-space")
+```
+
+Use `stage` to attach files or update the log copy before publication. The callback receives the log
+and `PublicationArtifacts`. Its `add()` method returns the public URL of each attachment. Use
+`customize_viewer` to add viewer files after Inspect builds the run viewer and the Space index.
+Set `variant` when publishing different bundles from the same input log.
+
+The original Codex session stays local by default. Call `stage_codex_session` from `stage` to attach
+it. Review the session and log before publishing them to a public Space.
+
+For live logs written to a Hugging Face bucket, call `download_live_logs(remote_dir, log_dir,
+token=token)`. It copies direct child `.eval` and `.json` logs and leaves any existing local file in
+place.
+
+## View active runs privately
+
+Use a private Hugging Face Docker Space with port `7860`. Its edge authenticates browser requests
+before nginx forwards them to Inspect View on loopback. Keep the Space private.
+
+Install nginx and `coloph-agent-inspect[publish]` in the Space image. Add `HF_TOKEN` as a Space
+secret with read access to the private log bucket. Hugging Face supplies `SPACE_HOST` at startup.
+Set `INSPECT_LOG_DIR` to the bucket path, such as `hf://buckets/my-team/private-logs`.
+
+Run this command as the Space entry point.
+
+```sh
+python -m coloph_agent_inspect.live_viewer
+```
+
+Pass `--log-dir` to select a different bucket path. The viewer lists logs recursively and shows log
+content as plain text.

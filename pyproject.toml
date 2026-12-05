@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "coloph-agent-inspect"
-version = "0.1.6"
+version = "0.1.7"
 description = "Review Coloph coding-agent benchmark runs in Inspect AI."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,8 @@ license = "MIT"
 dependencies = ["inspect-ai>=0.3.270,<0.4", "pydantic>=2.12,<3"]
 
 [project.optional-dependencies]
-codex = ["coloph-agent-runtime @ https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.1/coloph_agent_runtime-0.3.1-py3-none-any.whl"]
+codex = ["coloph-agent-runtime>=0.3.3,<0.4"]
+publish = ["huggingface-hub>=2.5,<3"]
 
 [project.scripts]
 coloph-agent-inspect = "coloph_agent_inspect.cli:main"
@@ -20,8 +21,11 @@ coloph-agent-inspect = "coloph_agent_inspect.cli:main"
 [project.urls]
 Repository = "https://github.com/golergka/coloph-agent-inspect"
 
-[tool.hatch.metadata]
-allow-direct-references = true
+[project.entry-points.inspect_ai]
+coloph_agent_inspect = "coloph_agent_inspect.model"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/coloph_agent_inspect"]
+
+[tool.uv.sources]
+coloph-agent-runtime = { url = "https://github.com/golergka/coloph-agent-runtime/releases/download/v0.3.3/coloph_agent_runtime-0.3.3-py3-none-any.whl" }
